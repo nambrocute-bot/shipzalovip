@@ -5,14 +5,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+        with:
+          distribution: temurin
+          java-version: 17
+
       - uses: gradle/actions/setup-gradle@v3
-        with: { gradle-version: 8.7, cache-disabled: true }
+        with:
+          gradle-version: 8.7
+          cache-disabled: true
+
       - name: Tao ma nguon app
         run: |
-          mkdir -p ShipAuto && cd ShipAuto
-          mkdir -p app
-          cat > app/build.gradle.kts <<'EOF_SHIP'
+          mkdir -p ShipAuto/app/src/main/java/com/shipauto/app
+          mkdir -p ShipAuto/app/src/main/res/values
+          mkdir -p ShipAuto/app/src/main/res/xml
+          cd ShipAuto
+
+          cat << 'EOF_SHIP' > app/build.gradle.kts
           plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
           android {
               namespace = "com.shipauto.app"
@@ -21,10 +30,9 @@ jobs:
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
-
           EOF_SHIP
-          mkdir -p app/src/main
-          cat > app/src/main/AndroidManifest.xml <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' | sed 's/^          //' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
@@ -50,10 +58,9 @@ jobs:
                   </service>
               </application>
           </manifest>
-
           EOF_SHIP
-          mkdir -p app/src/main/java/com/shipauto/app
-          cat > app/src/main/java/com/shipauto/app/AccService.kt <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > app/src/main/java/com/shipauto/app/AccService.kt
           package com.shipauto.app
 
           import android.accessibilityservice.AccessibilityService
@@ -94,10 +101,9 @@ jobs:
                   return null
               }
           }
-
           EOF_SHIP
-          mkdir -p app/src/main/java/com/shipauto/app
-          cat > app/src/main/java/com/shipauto/app/BootReceiver.kt <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > app/src/main/java/com/shipauto/app/BootReceiver.kt
           package com.shipauto.app
 
           import android.content.BroadcastReceiver
@@ -111,16 +117,12 @@ jobs:
                   try { NotificationListenerService.requestRebind(ComponentName(c, OrderService::class.java)) } catch (_: Exception) {}
               }
           }
-
           EOF_SHIP
-          mkdir -p app/src/main/java/com/shipauto/app
-          cat > app/src/main/java/com/shipauto/app/MainActivity.kt <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > app/src/main/java/com/shipauto/app/MainActivity.kt
           package com.shipauto.app
 
           import android.app.Activity
-          import android.content.ClipData
-          import android.content.ClipboardManager
-          import android.content.Context
           import android.content.Intent
           import android.graphics.Color
           import android.graphics.Typeface
@@ -265,7 +267,7 @@ jobs:
                   })
                   sw("Theo dõi Zalo", "on", true); sw("Đọc đơn bằng giọng nói", "voice", true)
                   field("Tên nhóm cần canh (dấu phẩy, trống = mọi nhóm)", "groups", "")
-                  field("Giá được hiện (nghìn đồng, x = số bất kỳ): 20 = đúng 20k, 7x = 70k–79k, xx = 10k–99k, 10x = 100k–109k", "pat", "20,7x,8x,9x,10x")
+                  field("Giá được hiện (nghìn đồng): 20 = 20k, x7 = đuôi 7 (17k,27k...), 7x = 70k–79k, 10x = 100k–109k", "pat", "20,x7,x8,x9,x10")
                   field("Hoặc hiện đơn có địa chỉ/từ khóa (dấu phẩy)", "addr", "yên dũng,quế võ,tiên du")
                   field("Từ khóa loại bỏ", "ban", "hủy,không nhận")
                   field("Khu vực để bản đồ tìm đúng", "area", "Bắc Ninh")
@@ -283,10 +285,9 @@ jobs:
                   body.addView(c)
               }
           }
-
           EOF_SHIP
-          mkdir -p app/src/main/java/com/shipauto/app
-          cat > app/src/main/java/com/shipauto/app/OrderService.kt <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > app/src/main/java/com/shipauto/app/OrderService.kt
           package com.shipauto.app
 
           import android.app.Notification
@@ -323,10 +324,23 @@ jobs:
                   val groups = list(p.getString("groups", ""))
                   if (groups.isNotEmpty() && groups.none { title.lowercase().contains(it) }) return
                   if (list(p.getString("ban", "hủy,không nhận")).any { t.contains(it) }) return
+
                   val prices = Regex("(\\d+)\\s*k", RegexOption.IGNORE_CASE).findAll(text).map { it.groupValues[1].toInt() }.toList()
-                  val pats = list(p.getString("pat", "20,7x,8x,9x,10x")).map { it.filter { ch -> ch.isDigit() || ch == 'x' } }
-                      .filter { it.isNotEmpty() }.map { Regex("^" + it.replace("x", "\\d") + "$") }
-                  val priceOk = prices.any { pr -> pats.any { it.matches(pr.toString()) } }
+                  val rawPats = list(p.getString("pat", "20,x7,x8,x9,x10"))
+                  val priceOk = prices.any { pr ->
+                      val s = pr.toString()
+                      rawPats.any { pat ->
+                          val clean = pat.filter { ch -> ch.isLetterOrDigit() }
+                          if (clean.isEmpty()) return@any false
+                          if (clean.startsWith("x")) {
+                              val tail = clean.drop(1)
+                              tail.isNotEmpty() && s.endsWith(tail)
+                          } else {
+                              val regex = Regex("^" + clean.replace("x", "\\d") + "$")
+                              regex.matches(s)
+                          }
+                      }
+                  }
                   val addrOk = list(p.getString("addr", "")).any { t.contains(it) }
                   if (!priceOk && !addrOk) return
 
@@ -342,10 +356,9 @@ jobs:
               private fun list(s: String?) = (s ?: "").split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
               override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
           }
-
           EOF_SHIP
-          mkdir -p app/src/main/java/com/shipauto/app
-          cat > app/src/main/java/com/shipauto/app/Route.kt <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > app/src/main/java/com/shipauto/app/Route.kt
           package com.shipauto.app
 
           import android.content.Context
@@ -368,10 +381,9 @@ jobs:
                   try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
               }
           }
-
           EOF_SHIP
-          mkdir -p app/src/main/java/com/shipauto/app
-          cat > app/src/main/java/com/shipauto/app/Store.kt <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > app/src/main/java/com/shipauto/app/Store.kt
           package com.shipauto.app
 
           import android.app.Notification
@@ -423,15 +435,13 @@ jobs:
                   return false
               }
           }
-
           EOF_SHIP
-          mkdir -p app/src/main/res/values
-          cat > app/src/main/res/values/strings.xml <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' | sed 's/^          //' > app/src/main/res/values/strings.xml
           <resources><string name="acc_desc">ShipAuto mở Zalo và gõ gửi chữ nhận đơn khi thông báo không có nút trả lời nhanh.</string></resources>
-
           EOF_SHIP
-          mkdir -p app/src/main/res/xml
-          cat > app/src/main/res/xml/acc.xml <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' | sed 's/^          //' > app/src/main/res/xml/acc.xml
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
               android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged"
@@ -440,29 +450,30 @@ jobs:
               android:packageNames="com.zing.zalo"
               android:notificationTimeout="30"
               android:description="@string/acc_desc"/>
-
           EOF_SHIP
-          cat > build.gradle.kts <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > build.gradle.kts
           plugins {
               id("com.android.application") version "8.5.2" apply false
               id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
-
           EOF_SHIP
-          cat > gradle.properties <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > gradle.properties
           org.gradle.jvmargs=-Xmx2g
           android.useAndroidX=true
-
           EOF_SHIP
-          cat > settings.gradle.kts <<'EOF_SHIP'
+
+          cat << 'EOF_SHIP' > settings.gradle.kts
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           rootProject.name = "ShipAuto"
           include(":app")
-
           EOF_SHIP
+
       - name: Build APK
         run: cd ShipAuto && gradle assembleDebug --no-daemon --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
           name: ShipAuto-apk
