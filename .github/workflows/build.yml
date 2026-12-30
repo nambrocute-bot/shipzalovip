@@ -7,7 +7,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v3
-        with: { gradle-version: 8.7 }
+        with: { gradle-version: 8.7, cache-disabled: true }
       - name: Tao ma nguon app
         run: |
           mkdir -p ShipAuto && cd ShipAuto
@@ -326,7 +326,9 @@ jobs:
               }
 
               private fun direct(c: Context, n: Notification, msg: String): Boolean {
-                  val acts = (n.actions?.toList() ?: emptyList()) + n.wearableExtender.actions
+                  @Suppress("DEPRECATION")
+                  val wear = n.extras.getBundle("android.wearable.EXTENSIONS")?.getParcelableArrayList<Notification.Action>("actions") ?: emptyList<Notification.Action>()
+                  val acts = (n.actions?.toList() ?: emptyList()) + wear
                   for (a in acts) {
                       val ris = a.remoteInputs ?: continue
                       if (ris.isEmpty()) continue
@@ -377,7 +379,7 @@ jobs:
 
           EOF_SHIP
       - name: Build APK
-        run: cd ShipAuto && gradle assembleDebug --no-daemon
+        run: cd ShipAuto && gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: ShipAuto-apk
