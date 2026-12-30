@@ -27,7 +27,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF_SHIP'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
               <application android:label="ShipAuto" android:allowBackup="false">
                   <activity android:name=".MainActivity" android:exported="true">
@@ -69,6 +69,7 @@ jobs:
               override fun onServiceConnected() { alive = true }
               override fun onUnbind(i: Intent?): Boolean { alive = false; return super.onUnbind(i) }
               override fun onInterrupt() {}
+              override fun onDestroy() { alive = false; super.onDestroy() }
 
               override fun onAccessibilityEvent(e: AccessibilityEvent) {
                   val m = Store.pending ?: return
@@ -107,7 +108,6 @@ jobs:
 
           class BootReceiver : BroadcastReceiver() {
               override fun onReceive(c: Context, i: Intent) {
-                  Perm.ensureAcc(c)
                   try { NotificationListenerService.requestRebind(ComponentName(c, OrderService::class.java)) } catch (_: Exception) {}
               }
           }
@@ -125,6 +125,7 @@ jobs:
           import android.graphics.Color
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
           import android.os.Bundle
           import android.provider.Settings
           import android.text.InputType
@@ -204,7 +205,7 @@ jobs:
                   render()
               }
 
-              override fun onResume() { super.onResume(); Perm.ensureAcc(this); Store.changed = { runOnUiThread { render() } }; render() }
+              override fun onResume() { super.onResume(); Store.changed = { runOnUiThread { render() } }; render() }
               override fun onPause() { super.onPause(); Store.changed = null }
 
               private fun render() {
@@ -212,20 +213,18 @@ jobs:
                   perm.removeAllViews()
                   val n = notifOn(); val a = AccService.alive
                   if (!n) perm.addView(btn("⚠ Cấp quyền đọc thông báo (bắt buộc)", Color.parseColor("#FDE68A"), Color.BLACK) { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
-                  if (!a) perm.addView(btn("⚠ Bật Trợ năng", Color.parseColor("#FDE68A"), Color.BLACK) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+                  if (!a) perm.addView(btn("⚠ Bật Trợ năng", Color.parseColor("#FDE68A"), Color.BLACK) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); Toast.makeText(this, "Chọn ShipAuto rồi gạt Bật", Toast.LENGTH_LONG).show() })
                   if (n && a) perm.addView(tv("● Đã kết nối Zalo · Thông báo ✓ · Trợ năng ✓", 13f, false, G))
-                  if (!Perm.hasSecure(this)) perm.addView(btn("Bật Trợ năng vĩnh viễn (bấm xem lệnh)", Color.WHITE, G) { showAdb() })
+                  if (!a) perm.addView(btn("Không bật được Trợ năng? Xem hướng dẫn", Color.WHITE, G) { showHelp() })
                   body.removeAllViews()
                   when (tab) { 0 -> feed(false); 1 -> feed(true); else -> settings() }
               }
 
-              private fun showAdb() {
-                  val cmd = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
-                  android.app.AlertDialog.Builder(this).setTitle("Trợ năng bật vĩnh viễn")
-                      .setMessage("Android không cho app tự bật Trợ năng. Cắm điện thoại vào máy tính, bật Gỡ lỗi USB, chạy đúng 1 lần lệnh:\n\n$cmd\n\nSau đó app tự bật lại Trợ năng mỗi khi bị tắt hoặc sau khi khởi động lại máy.")
-                      .setPositiveButton("Sao chép lệnh") { _, _ ->
-                          (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("adb", cmd))
-                          Toast.makeText(this, "Đã sao chép", Toast.LENGTH_SHORT).show()
+              private fun showHelp() {
+                  android.app.AlertDialog.Builder(this).setTitle("Bật Trợ năng thủ công")
+                      .setMessage("1. Bấm nút vàng \"Bật Trợ năng\", vào Ứng dụng đã tải (hoặc Dịch vụ đã cài đặt) > ShipAuto > gạt Bật > Cho phép.\n\n2. Nếu công tắc bị mờ (Android 13 trở lên): bấm \"Mở thông tin ứng dụng\" bên dưới, bấm dấu 3 chấm góc phải > Cho phép cài đặt bị hạn chế, rồi làm lại bước 1.\n\n3. Để Trợ năng không bị tắt: tắt tối ưu pin cho ShipAuto (Cài đặt trong app) và khóa app trong màn hình đa nhiệm.\n\nNếu Trợ năng bị tắt, mở app sẽ thấy lại nút vàng để bật.")
+                      .setPositiveButton("Mở thông tin ứng dụng") { _, _ ->
+                          startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
                       }.setNegativeButton("Đóng", null).show()
               }
 
@@ -276,7 +275,10 @@ jobs:
                       val e = p.edit(); f.forEach { (k, v) -> e.putString(k, v.text.toString()) }; e.commit()
                       Toast.makeText(this, "Đã lưu", Toast.LENGTH_SHORT).show()
                   })
-                  c.addView(btn("Tắt tối ưu pin cho app", Color.WHITE, G) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) })
+                  c.addView(btn("Tắt tối ưu pin cho app", Color.WHITE, G) {
+                      try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                      catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                  })
                   c.addView(btn("Xóa danh sách đơn", Color.WHITE, Color.RED) { synchronized(Store.orders) { Store.orders.clear() }; Toast.makeText(this, "Đã xóa", Toast.LENGTH_SHORT).show() })
                   body.addView(c)
               }
@@ -307,7 +309,6 @@ jobs:
 
               override fun onNotificationPosted(sbn: StatusBarNotification) {
                   if (sbn.packageName != "com.zing.zalo") return
-                  if (!AccService.alive) Perm.ensureAcc(this)
                   val p = Store.p(this)
                   if (!p.getBoolean("on", true)) return
                   val n = sbn.notification
@@ -338,34 +339,8 @@ jobs:
                   if (p.getBoolean("voice", true)) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "o")
               }
 
-              override fun onListenerConnected() { Perm.ensureAcc(this) }
-
               private fun list(s: String?) = (s ?: "").split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
               override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
-          }
-
-          EOF_SHIP
-          mkdir -p app/src/main/java/com/shipauto/app
-          cat > app/src/main/java/com/shipauto/app/Perm.kt <<'EOF_SHIP'
-          package com.shipauto.app
-
-          import android.content.Context
-          import android.content.pm.PackageManager
-          import android.provider.Settings
-
-          object Perm {
-              fun hasSecure(c: Context) = c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
-
-              fun ensureAcc(c: Context) {
-                  if (AccService.alive || !hasSecure(c)) return
-                  try {
-                      val cn = "${c.packageName}/${AccService::class.java.name}"
-                      val cur = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
-                      val others = cur.split(":").filter { it.isNotEmpty() && it != cn }
-                      Settings.Secure.putString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (others + cn).joinToString(":"))
-                      Settings.Secure.putInt(c.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
-                  } catch (_: Exception) {}
-              }
           }
 
           EOF_SHIP
